@@ -302,6 +302,15 @@ function dedupeRoots_(roots) {
   return kept;
 }
 
+function containsId_(node, id) {
+  if (node.id === id) return true;
+  var children = node.children || [];
+  for (var i = 0; i < children.length; i++) {
+    if (containsId_(children[i], id)) return true;
+  }
+  return false;
+}
+
 function dedupeItems_(items) {
   var seen = {};
   var out = [];
