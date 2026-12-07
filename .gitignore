@@ -79,3 +79,5 @@ Desktop.ini
 .project
 .settings/
 *.code-workspace
+# local deployment / ops notes (non-committed)
+apps-script/DEPLOYMENT.local.md
