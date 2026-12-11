@@ -49,6 +49,14 @@ var I18N = {
     scanningAccept: 'Bezig met zoeken\u2026 {checked} gecontroleerd, {found} met aanbieding, {bytes}',
     noScan: 'Scan de bestanden en mappen eerst via \u2018Aantal bestanden en mappen bepalen\u2019.',
     tooMany: 'Te veel bestanden en mappen voor \u00e9\u00e9n opdracht; de taak is te groot.',
+    jobActive: 'Er lijkt al een taak bezig te zijn. Wacht even of gebruik "Opnieuw beginnen" als de taak vastloopt.',
+    jobSuperseded: 'Deze taak is vervangen door een nieuwe run. Vernieuw de pagina.',
+    jobExpired: 'De taak is verlopen of niet gevonden. Begin opnieuw.',
+    resetJob: 'Opnieuw beginnen (vorige taak wissen)',
+    resetJobConfirm: 'Weet u zeker dat u de vorige taak wilt wissen en opnieuw wilt beginnen? Doe dit alleen als de vorige taak vastloopt.',
+    jobRecent: 'Er lijkt nog een recente taak actief te zijn ({seconds}s geleden bijgewerkt, fase: {phase}). Als u doorgaat, kan dat de lopende taak verstoren.',
+    jobStale: 'Er is een vorige taak gevonden ({seconds}s geleden bijgewerkt, fase: {phase}). Deze lijkt vastgelopen; u kunt opnieuw beginnen.',
+    accepting: 'Bezig met accepteren\u2026',
     // Accept mode
     appTitleAccept: 'Eigendom accepteren (Google Drive)',
     introAccept: 'Als organisatieaccount kunt u hier eigendomsoverdrachten accepteren die aan u zijn aangeboden.',
@@ -60,6 +68,8 @@ var I18N = {
     offerButtonAccept: 'Eigendom accepteren',
     understandAccept: 'Ik begrijp dat de bestanden na acceptatie eigendom van het organisatieaccount worden.',
     resultSummaryAccept: '{accepted} geaccepteerd \u00b7 {skipped} overgeslagen \u00b7 {errors} fouten',
+    acceptQuotaBlocked: 'Acceptatie gestopt: het opslagquotum van het organisatieaccount lijkt vol. Maak ruimte vrij en probeer daarna opnieuw. (Oorspronkelijke fout: {msg})',
+    quotaBlockedNote: 'Acceptatie is gestopt omdat het opslagquotum van het organisatieaccount vol lijkt. Maak ruimte vrij en start daarna opnieuw om de resterende aanbiedingen te accepteren.',
     doneNoteAccept: 'Acceptatie is voltooid.'
   },
   en: {
@@ -96,6 +106,14 @@ var I18N = {
     scanningAccept: 'Searching\u2026 {checked} checked, {found} with offer, {bytes}',
     noScan: 'Scan the files and folders first via \u2018Count files and folders\u2019.',
     tooMany: 'Too many files and folders for a single job; the task is too large.',
+    jobActive: 'A job already appears to be in progress. Wait a moment or use "Start fresh" if it is stuck.',
+    jobSuperseded: 'This job was replaced by a new run. Reload the page.',
+    jobExpired: 'The job expired or was not found. Start again.',
+    resetJob: 'Start fresh (clear previous job)',
+    resetJobConfirm: 'Are you sure you want to clear the previous job and start fresh? Only do this if the previous job is stuck.',
+    jobRecent: 'A recent job still appears active (updated {seconds}s ago, phase: {phase}). Replacing it may disrupt the running job.',
+    jobStale: 'A previous job was found (updated {seconds}s ago, phase: {phase}). It looks stuck; you can start fresh.',
+    accepting: 'Accepting\u2026',
     // Accept mode
     appTitleAccept: 'Accept ownership (Google Drive)',
     introAccept: 'As the organization account, you can accept pending ownership transfers offered to you.',
@@ -107,6 +125,8 @@ var I18N = {
     offerButtonAccept: 'Accept ownership',
     understandAccept: 'I understand that after acceptance these items become owned by the organization account.',
     resultSummaryAccept: '{accepted} accepted \u00b7 {skipped} skipped \u00b7 {errors} errors',
+    acceptQuotaBlocked: 'Acceptance stopped: the organization account storage quota appears to be full. Free up space, then try again. (Original error: {msg})',
+    quotaBlockedNote: 'Acceptance stopped because the organization account storage quota appears to be full. Free up space, then start again to accept the remaining offers.',
     doneNoteAccept: 'Acceptance completed.'
   }
 };

@@ -125,6 +125,10 @@
       <p class="intro" id="intro"></p>
 
       <div class="error hidden" id="error"></div>
+      <div id="resetArea" class="hidden" style="margin-top:8px;">
+        <div id="resetMsg" class="status" style="margin-bottom:8px;"></div>
+        <button id="resetBtn" class="secondary" type="button"></button>
+      </div>
 
       <section id="content" class="hidden">
         <dl>
@@ -200,15 +204,40 @@
       }
       function show(el) { el.classList.remove('hidden'); }
       function hide(el) { el.classList.add('hidden'); }
-      function showError(msg) {
+      function showError(msg, showReset) {
         var el = $('error');
         el.textContent = tr('errorGeneric', { msg: msg });
         show(el);
+        if (showReset) { setText('resetBtn', tr('resetJob')); show($('resetArea')); } else { hide($('resetArea')); }
       }
       function showRawError(msg) {
         var el = $('error');
         el.textContent = msg;
         show(el);
+        hide($('resetArea'));
+      }
+
+      function onResetJob() {
+        run('getJobStatus', []).then(function(status) {
+          var msg = tr('resetJobConfirm');
+          if (status && status.hasActive) {
+            var seconds = Math.round((status.ageMs || 0) / 1000);
+            msg = tr(status.blocking ? 'jobRecent' : 'jobStale', { seconds: seconds, phase: status.phase || '' }) + '\n\n' + tr('resetJobConfirm');
+          }
+          if (!window.confirm(msg)) return;
+          $('resetBtn').disabled = true;
+          run('resetActiveJob', [true]).then(function() {
+            $('resetBtn').disabled = false;
+            hide($('error')); hide($('resetArea')); hide($('progressArea')); hide($('resultArea')); hide($('countProgress'));
+            $('countBtn').disabled = false; $('offerBtn').disabled = !$('understand').checked;
+            scanToken = null; scanTotals = null;
+          }).catch(function(err) {
+            $('resetBtn').disabled = false;
+            showError((err && err.message) || String(err), true);
+          });
+        }).catch(function(err) {
+          showError((err && err.message) || String(err), true);
+        });
       }
 
       function boot() {
@@ -271,6 +300,8 @@
         });
         $('countBtn').addEventListener('click', onCount);
         $('offerBtn').addEventListener('click', onOffer);
+        $('resetBtn').addEventListener('click', onResetJob);
+        setText('resetBtn', tr('resetJob'));
       }
 
       function onCount() {
@@ -395,7 +426,7 @@
         show($('progressArea'));
         $('bar').className = '';
         $('bar').style.width = '0%';
-        setText('progressText', tr('offering'));
+        setText('progressText', appMode === 'accept' ? tr('accepting') : tr('offering'));
 
         if (appMode === 'accept') {
           run('startAccept', [scanToken]).then(stepAccept).catch(fail);
@@ -422,6 +453,7 @@
         var processed = res.processed || 0;
         var pct = total ? Math.round((processed / total) * 100) : 100;
         $('bar').style.width = pct + '%';
+        if (res.quotaBlocked) $('bar').className = 'err';
         setText('progressText', tr('progress', {
           processed: processed, total: total,
           offered: res.accepted || res.offered || 0, skipped: res.skipped, errors: res.errors
@@ -431,6 +463,10 @@
           setText('resultSummary', tr('resultSummaryAccept', {
             accepted: res.accepted || res.offered || 0, skipped: res.skipped, errors: res.errors
           }));
+          if (res.quotaBlocked) {
+            setText('doneNote', tr('quotaBlockedNote'));
+            showRawError(res.quotaMessage || tr('quotaBlockedNote'));
+          }
           if (res.errorList && res.errorList.length) {
             var ul = $('errlist');
             ul.innerHTML = '';
