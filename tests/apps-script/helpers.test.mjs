@@ -50,3 +50,44 @@ test('fmtBytes_ formats bytes in English locale', () => {
   assert.equal(gas.fmtBytes_(12), '12 B');
   assert.equal(gas.fmtBytes_(1536), '1.5 KB');
 });
+
+test('assembleTreeFrom_ counts transfers once when a folder is reachable via multiple roots', () => {
+  const state = {
+    items: [
+      { id: 'rootA' },
+      { id: 'rootB' },
+      { id: 'deep' },
+      { id: 'file1', mimeType: 'application/pdf' },
+    ],
+    folders: {
+      rootA: { n: 'Root A', s: ['deep'], f: [] },
+      rootB: { n: 'Root B', s: ['deep'], f: [] },
+      deep: { n: 'Deep', s: [], f: ['file1'] },
+    },
+    roots: ['rootA', 'rootB'],
+  };
+  const out = gas.assembleTreeFrom_(state);
+  assert.equal(out.count, 4);
+  assert.equal(out.trees.length, 2);
+  assert.equal(out.trees[0].transfers, 3);
+  assert.equal(out.trees[1].transfers, 1);
+});
+
+test('assembleTreeFrom_ does not double-count a root that is also a child', () => {
+  const state = {
+    items: [
+      { id: 'rootA' },
+      { id: 'childFolder' },
+      { id: 'file1', mimeType: 'application/pdf' },
+    ],
+    folders: {
+      rootA: { n: 'Root A', s: ['childFolder'], f: [] },
+      childFolder: { n: 'Child Folder', s: [], f: ['file1'] },
+    },
+    roots: ['rootA', 'childFolder'],
+  };
+  const out = gas.assembleTreeFrom_(state);
+  assert.equal(out.count, 3);
+  assert.equal(out.trees.length, 1);
+  assert.equal(out.trees[0].transfers, 3);
+});

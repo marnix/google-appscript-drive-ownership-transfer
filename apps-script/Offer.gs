@@ -236,6 +236,7 @@ function assembleTreeFrom_(state) {
   var keep = {};
   for (var i = 0; i < state.items.length; i++) keep[state.items[i].id] = true;
   var nodesById = {};
+  var attached = {};
   function make(id) {
     if (nodesById[id]) return nodesById[id];
     var f = state.folders[id];
@@ -244,22 +245,28 @@ function assembleTreeFrom_(state) {
     nodesById[id] = node;
     var seen = {};
     (f.s || []).forEach(function (cid) {
-      if (!state.folders[cid] || seen[cid]) return;
+      if (!state.folders[cid] || seen[cid] || attached[cid]) return;
       seen[cid] = true;
+      attached[cid] = true;
       node.children.push(make(cid));
     });
     return node;
   }
+  var rootNodes = [];
+  for (var i = 0; i < state.roots.length; i++) rootNodes.push(make(state.roots[i]));
   var roots = [];
-  for (var i = 0; i < state.roots.length; i++) roots.push(make(state.roots[i]));
+  for (var r = 0; r < rootNodes.length; r++) {
+    if (!attached[rootNodes[r].id]) roots.push(rootNodes[r]);
+  }
   var pruned = [];
-  var count = 0;
   for (var j = 0; j < roots.length; j++) {
     var root = finalizeTree_(roots[j]);
-    count += root.transfers;
     if (root.transfers > 0) pruned.push(root);
   }
-  return { count: count, trees: dedupeRoots_(pruned) };
+  var keptRoots = dedupeRoots_(pruned);
+  var count = 0;
+  for (var k = 0; k < keptRoots.length; k++) count += keptRoots[k].transfers;
+  return { count: count, trees: keptRoots };
 }
 
 function fmtBytes_(b) {
