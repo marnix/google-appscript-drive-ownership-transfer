@@ -13,6 +13,8 @@ var ORG_EMAIL_KEY = 'ORG_EMAIL';
 var CHUNK_BUDGET_MS = 15 * 1000;
 var YIELD_REMAIN = 8;
 var MAX_STATE_BYTES = 400000;
+var JOB_ACTIVE_KEY = 'job_active';
+var JOB_STALE_MS = 5 * 60 * 1000;
 var FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 /**
@@ -86,10 +88,10 @@ function isOwnedByMe_(file) {
  * done, the item list stays in the job state and is handed to startOffer() —
  * the walk happens only once.
  */
-function startScan() {
+function startScan(force) {
   var target = getTargetEmail_();
   assertNotSelfTarget_(target);
-  var token = Utilities.getUuid();
+  var token = claimActiveJob_('offer', 'scan', !!force);
   var state = {
     phase: 'scan',
     target: target,
@@ -117,8 +119,14 @@ function startScan() {
     pageToken = res.nextPageToken;
   } while (pageToken);
   try { cleanupStaleJobs(); } catch (e) {}
-  saveState_(token, state);
-  return runScan_(token);
+  try {
+    saveState_(token, state);
+    return runScan_(token);
+  } catch (e) {
+    try { deleteState_(token); } catch (e2) {}
+    try { clearActiveJob_(token); } catch (e3) {}
+    throw e;
+  }
 }
 
 function continueScan(token) {
@@ -127,8 +135,10 @@ function continueScan(token) {
 
 function runScan_(token) {
   var start = Date.now();
+  assertActiveToken_(token);
   var state = getState_(token);
   if (!state || state.phase !== 'scan') throw new Error('Unknown or expired scan.');
+  touchActiveJob_(token, 'offer', 'scan', true);
   while (state.queue.length) {
     if (state.queue.length >= YIELD_REMAIN && (Date.now() - start) >= CHUNK_BUDGET_MS) break;
     scanFolder_(state);
@@ -146,6 +156,7 @@ function runScan_(token) {
     delete state.checkedMap;
     delete state.skipCount;
     saveState_(token, state);
+    touchActiveJob_(token, 'offer', 'scanned', false);
     return {
       done: true,
       token: token,
@@ -155,6 +166,7 @@ function runScan_(token) {
       trees: assembled.trees
     };
   }
+  touchActiveJob_(token, 'offer', 'scan', true);
   saveState_(token, state);
   return {
     done: false,
@@ -391,10 +403,121 @@ function updatePendingOwner_(fileId, permissionId, attempts) {
   throw lastErr;
 }
 
-/* ---- resumable job state (chunked Script Properties) ---- */
+function isStorageQuotaError_(e) {
+  var msg = String((e && e.message) || e || '').toLowerCase();
+  var details = '';
+  try { details = JSON.stringify(e && (e.details || e.errors || e)); } catch (e2) { details = ''; }
+  var hay = msg + ' ' + String(details).toLowerCase();
+  if (hay.indexOf('storagequotaexceeded') !== -1) return true;
+  if (hay.indexOf('insufficient storage') !== -1) return true;
+  if (hay.indexOf('teamdrivefilelimitexceeded') !== -1) return true;
+  if (hay.indexOf('storage quota') !== -1 && (hay.indexOf('exceed') !== -1 || hay.indexOf('full') !== -1)) return true;
+  return false;
+}
+
+/* ---- resumable job state (chunked per-user Properties) ---- */
+
+function jobProps_() {
+  return PropertiesService.getUserProperties();
+}
+
+function nowMs_() {
+  return Date.now();
+}
+
+function readActiveJob_() {
+  var raw = jobProps_().getProperty(JOB_ACTIVE_KEY);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch (e) { return null; }
+}
+
+function writeActiveJob_(meta) {
+  jobProps_().setProperty(JOB_ACTIVE_KEY, JSON.stringify(meta));
+}
+
+function clearActiveJob_(token) {
+  var props = jobProps_();
+  if (token) {
+    var active = readActiveJob_();
+    if (active && active.token && active.token !== token) return;
+  }
+  props.deleteProperty(JOB_ACTIVE_KEY);
+}
+
+function isJobFresh_(meta, nowMs) {
+  if (!meta || !meta.updatedAtMs) return false;
+  return ((nowMs || nowMs_()) - Number(meta.updatedAtMs || 0)) < JOB_STALE_MS;
+}
+
+function getJobStatus() {
+  var meta = readActiveJob_();
+  if (!meta) return { hasActive: false };
+  var ageMs = Math.max(0, nowMs_() - Number(meta.updatedAtMs || 0));
+  var fresh = isJobFresh_(meta);
+  return {
+    hasActive: true,
+    token: meta.token || null,
+    mode: meta.mode || null,
+    phase: meta.phase || null,
+    progressing: !!meta.progressing,
+    updatedAtMs: Number(meta.updatedAtMs || 0),
+    ageMs: ageMs,
+    fresh: fresh,
+    blocking: !!(fresh && meta.progressing)
+  };
+}
+
+function touchActiveJob_(token, mode, phase, progressing) {
+  var prev = readActiveJob_();
+  if (prev && prev.token && prev.token !== token) {
+    throw new Error(t_('jobSuperseded'));
+  }
+  writeActiveJob_({ token: token, mode: mode, phase: phase, progressing: !!progressing, updatedAtMs: nowMs_() });
+}
+
+function assertActiveToken_(token) {
+  var active = readActiveJob_();
+  if (!active || !active.token) throw new Error(t_('jobExpired'));
+  if (active.token !== token) throw new Error(t_('jobSuperseded'));
+  return active;
+}
+
+function claimActiveJob_(mode, phase, force) {
+  var active = readActiveJob_();
+  if (active && active.token) {
+    var status = getJobStatus();
+    if (status.blocking && !force) {
+      throw new Error(t_('jobActive'));
+    }
+    deleteState_(active.token);
+    clearActiveJob_(active.token);
+  }
+  var token = Utilities.getUuid();
+  touchActiveJob_(token, mode, phase, true);
+  return token;
+}
+
+function resetActiveJob(force) {
+  var active = readActiveJob_();
+  if (!active || !active.token) {
+    try { cleanupStaleJobs(); } catch (e) {}
+    clearActiveJob_();
+    return { cleared: true, hadActive: false };
+  }
+  var status = getJobStatus();
+  if (status.blocking && !force) {
+    return { cleared: false, blocked: true, status: status };
+  }
+  deleteState_(active.token);
+  clearActiveJob_(active.token);
+  try { cleanupStaleJobs(); } catch (e) {}
+  return { cleared: true, hadActive: true };
+}
 
 function saveState_(token, state) {
-  var props = PropertiesService.getScriptProperties();
+  var props = jobProps_();
+  var active = readActiveJob_();
+  if (active && active.token && active.token !== token) throw new Error(t_('jobSuperseded'));
   deleteState_(token);
   var json = JSON.stringify(state);
   if (json.length > MAX_STATE_BYTES) throw new Error(t_('tooMany'));
@@ -404,10 +527,13 @@ function saveState_(token, state) {
   for (var i = 0; i < n; i++) {
     props.setProperty('job_' + token + '_' + i, json.substr(i * size, size));
   }
+  if (active && active.token === token) {
+    touchActiveJob_(token, active.mode, active.phase, active.progressing);
+  }
 }
 
 function getState_(token) {
-  var props = PropertiesService.getScriptProperties();
+  var props = jobProps_();
   var n = Number(props.getProperty('job_' + token + '_n') || 0);
   if (!n) return null;
   var json = '';
@@ -416,7 +542,7 @@ function getState_(token) {
 }
 
 function deleteState_(token) {
-  var props = PropertiesService.getScriptProperties();
+  var props = jobProps_();
   var n = Number(props.getProperty('job_' + token + '_n') || 0);
   props.deleteProperty('job_' + token + '_n');
   for (var i = 0; i < Math.max(n, 1) + 5; i++) {
@@ -456,12 +582,14 @@ function assertNotSelfTarget_(target) {
 }
 
 function startOffer(token) {
+  assertActiveToken_(token);
   var state = getState_(token);
   if (!state || state.phase !== 'scanned') {
     throw new Error(t_('noScan'));
   }
   assertNotSelfTarget_(state.target);
   var next = {
+    phase: 'offering',
     target: state.target,
     items: state.items,
     index: 0,
@@ -470,6 +598,7 @@ function startOffer(token) {
     errors: 0,
     errorList: []
   };
+  touchActiveJob_(token, 'offer', 'offering', true);
   saveState_(token, next);
   return runState_(token);
 }
@@ -480,8 +609,10 @@ function continueOffer(token) {
 
 function runState_(token) {
   var start = Date.now();
+  assertActiveToken_(token);
   var state = getState_(token);
   if (!state) throw new Error('Unknown or expired job.');
+  touchActiveJob_(token, 'offer', 'offering', true);
   while (state.index < state.items.length) {
     if (state.index > 0 &&
         (state.items.length - state.index) >= YIELD_REMAIN &&
@@ -501,7 +632,9 @@ function runState_(token) {
   var done = state.index >= state.items.length;
   if (done) {
     deleteState_(token);
+    clearActiveJob_(token);
   } else {
+    touchActiveJob_(token, 'offer', 'offering', true);
     saveState_(token, state);
   }
   return {
@@ -519,6 +652,7 @@ function runState_(token) {
 /* ---- Accept execution (transfer ownership for pending offers) ---- */
 
 function startAccept(token) {
+  assertActiveToken_(token);
   var state = getState_(token);
   if (!state || state.phase !== 'acceptScanned') {
     throw new Error(t_('noScan'));
@@ -533,6 +667,7 @@ function startAccept(token) {
     errors: 0,
     errorList: []
   };
+  touchActiveJob_(token, 'accept', 'accepting', true);
   saveState_(token, next);
   return runAcceptState_(token);
 }
@@ -543,8 +678,10 @@ function continueAccept(token) {
 
 function runAcceptState_(token) {
   var start = Date.now();
+  assertActiveToken_(token);
   var state = getState_(token);
   if (!state || state.phase !== 'accepting') throw new Error('Unknown or expired job.');
+  touchActiveJob_(token, 'accept', 'accepting', true);
   var targetLc = state.target.toLowerCase();
   while (state.index < state.items.length) {
     if (state.index > 0 &&
@@ -590,16 +727,28 @@ function runAcceptState_(token) {
       state.accepted++;
     } catch (e) {
       state.errors++;
+      var msg = String((e && e.message) || e);
+      if (isStorageQuotaError_(e)) {
+        state.quotaBlocked = true;
+        state.quotaMessage = t_('acceptQuotaBlocked', { msg: msg });
+        if (state.errorList.length < 50) {
+          state.errorList.push({ id: item.id, name: item.name, message: state.quotaMessage });
+        }
+        state.index++;
+        break;
+      }
       if (state.errorList.length < 50) {
-        state.errorList.push({ id: item.id, name: item.name, message: String((e && e.message) || e) });
+        state.errorList.push({ id: item.id, name: item.name, message: msg });
       }
     }
     state.index++;
   }
-  var done = state.index >= state.items.length;
+  var done = state.quotaBlocked || state.index >= state.items.length;
   if (done) {
     deleteState_(token);
+    clearActiveJob_(token);
   } else {
+    touchActiveJob_(token, 'accept', 'accepting', true);
     saveState_(token, state);
   }
   return {
@@ -610,15 +759,17 @@ function runAcceptState_(token) {
     accepted: state.accepted,
     skipped: state.skipped,
     errors: state.errors,
-    errorList: state.errorList
+    errorList: state.errorList,
+    quotaBlocked: !!state.quotaBlocked,
+    quotaMessage: state.quotaMessage || null
   };
 }
 
 /* ---- Accept mode (scan pending offers to org) ---- */
 
-function startAcceptScan() {
+function startAcceptScan(force) {
   var target = getTargetEmail_();
-  var token = Utilities.getUuid();
+  var token = claimActiveJob_('accept', 'accept', !!force);
   var totalBytes = 0;
   try {
     var about = Drive.About.get({ fields: 'storageQuota' });
@@ -637,8 +788,14 @@ function startAcceptScan() {
     totalBytes: totalBytes
   };
   try { cleanupStaleJobs(); } catch (e) {}
-  saveState_(token, state);
-  return runAcceptScan_(token);
+  try {
+    saveState_(token, state);
+    return runAcceptScan_(token);
+  } catch (e) {
+    try { deleteState_(token); } catch (e2) {}
+    try { clearActiveJob_(token); } catch (e3) {}
+    throw e;
+  }
 }
 
 function continueAcceptScan(token) {
@@ -647,8 +804,10 @@ function continueAcceptScan(token) {
 
 function runAcceptScan_(token) {
   var start = Date.now();
+  assertActiveToken_(token);
   var state = getState_(token);
   if (!state || state.phase !== 'accept') throw new Error('Unknown or expired scan.');
+  touchActiveJob_(token, 'accept', 'accept', true);
   while (true) {
     if (state.pageToken === null && state.checked > 0) break;
     if (Date.now() - start >= CHUNK_BUDGET_MS) break;
@@ -660,6 +819,7 @@ function runAcceptScan_(token) {
     state.phase = 'acceptScanned';
     state.items = flat;
     saveState_(token, state);
+    touchActiveJob_(token, 'accept', 'acceptScanned', false);
     var ownersList = [];
     var ownerCounts = {};
     for (var fi = 0; fi < flat.length; fi++) {
@@ -687,6 +847,7 @@ function runAcceptScan_(token) {
       owners: ownersList
     };
   }
+  touchActiveJob_(token, 'accept', 'accept', true);
   saveState_(token, state);
   return {
     done: false,
@@ -853,13 +1014,17 @@ function buildAcceptTree_(items) {
   return { trees: pruned.length ? pruned : [], count: count };
 }
 function cleanupStaleJobs() {
-  var props = PropertiesService.getScriptProperties();
+  var props = jobProps_();
   var all = props.getProperties();
+  var active = readActiveJob_();
+  var activePrefix = (active && active.token) ? ('job_' + active.token + '_') : null;
   var keys = Object.keys(all);
   var removed = 0;
   for (var i = 0; i < keys.length; i++) {
     var k = keys[i];
+    if (k === JOB_ACTIVE_KEY) continue;
     if (k.indexOf('job_') === 0) {
+      if (activePrefix && k.indexOf(activePrefix) === 0) continue;
       props.deleteProperty(k);
       removed++;
     }

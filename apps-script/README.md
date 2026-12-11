@@ -52,3 +52,11 @@ Scope = only the Drive items the caller **owns** that sit inside a folder
 **owned by the org** (directly or in any nested subfolder). Personal files
 outside the org's folders are never offered. The target is the org account
 (script owner, cached by `setup()`); it is never a URL parameter.
+
+## Job state / stuck jobs (current implementation)
+
+- Resumable scan/offer/accept job state is stored in **per-user** Apps Script Properties (`PropertiesService.getUserProperties()`), chunked under `job_<token>_*` keys. This isolates users from each other (no shared `job_*` entries in Script Properties).
+- `ORG_EMAIL` remains in Script Properties (shared script configuration set by `setup()`).
+- Each run uses a random token (GUID) and a per-user `job_active` pointer (`token, mode, phase, progressing, updatedAtMs`). Continue/save operations require the token to match the active pointer, so an old tab/run cannot overwrite a newer run after reset/replacement.
+- The code updates `updatedAtMs` on chunk saves; a fresh progressing job is treated as "still running" (default stale threshold: 5 minutes). Stale/non-progressing jobs can be replaced; a stuck job can be cleared via `resetActiveJob(force)`.
+- Caveats (accepted): per-user Properties quota is still small (large jobs can still fail with "too many .../quota" errors); no transactional locking (single-user assumption); a very long single Drive API call can delay heartbeat updates (threshold is conservative); in-flight jobs from before this change are not migrated.
